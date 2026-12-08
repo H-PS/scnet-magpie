@@ -1,0 +1,32 @@
+{
+  "name": "scnet-daily",
+  "version": "0.1.0",
+  "description": "超算互联网 SCNet 每日 3000 万 Tokens 自动签到与 OpenAI 兼容模型接入（Magpie 插件）",
+  "type": "module",
+  "main": "./index.mjs",
+  "magpie": {
+    "icon": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b5cff'/%3E%3Ctext x='32' y='42' font-family='Arial' font-size='25' font-weight='700' text-anchor='middle' fill='white'%3ESC%3C/text%3E%3C/svg%3E"
+  },
+  "files": [
+    "index.mjs",
+    "lib/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": [
+    "magpie-plugin",
+    "opencode",
+    "opencode-plugin",
+    "provider",
+    "scnet",
+    "scnet-max",
+    "deepseek"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.13"
+  }
+}
