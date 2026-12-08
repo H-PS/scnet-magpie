@@ -19,6 +19,7 @@
 
 ```sh
 magpie plugin add E:\work\scnet-magpie
+magpie plugin login scnet-daily
 ```
 
 安装后打开 **供应商 → 添加供应商 → 来自插件 → 超算互联网 · SCNet 每日额度**。
@@ -71,6 +72,8 @@ Cookie 和 Token 都是登录凭据，不要发到 Issue、聊天或截图里。
 3. 如果本机 DSH 状态显示今天已经签到成功，则跳过重复请求。
 
 签到只针对每日 Token 活动 `8pL1aTrZ`，不会遍历并误领“双十一”等其他活动。领取接口是幂等的，重复执行不会重复发奖。
+
+Magpie 会在北京时间每天按账号调用插件的 `auth.checkin`；插件自身也保留每 5 分钟一次的兜底检查，两者都只会得到一次实际领取。
 
 > SCNet 的免费额度通常有有效期，当前每日 3000 万 Tokens 主要进入 `SCNet-Max`。到期时间和可用模型以 SCNet 控制台为准。
 
