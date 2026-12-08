@@ -76,11 +76,6 @@ function requireKey(auth) {
   return auth.key.trim()
 }
 
-function modelIds(value) {
-  if (typeof value !== 'string') return []
-  return [...new Set(value.split(/[,，\n]/).map((id) => id.trim()).filter(Boolean))]
-}
-
 function defaultModels() {
   return Object.fromEntries(DEFAULT_MODELS.map((id) => [id, {
     name: id,
@@ -131,7 +126,7 @@ async function fetchCatalog(key) {
 
 function formatTokens(value) {
   const number = Number(value) || 0
-  if (number >= 100_000_000) return `${Number((number / 100_000_000).toFixed(2))} 亿`
+  if (number >= 100_000_000) return `${(number / 100_000_000).toFixed(2)} 亿`
   if (number >= 10_000) return `${Number((number / 10_000).toFixed(1))} 万`
   return number.toLocaleString('en-US')
 }
@@ -233,8 +228,9 @@ function buildUsage(snapshot, metadata = {}) {
   const credits = creditList(snapshot?.credits)
   const total = Number(snapshot?.totalBalance) || credits.reduce((sum, credit) => sum + credit.balance, 0)
   const models = [...new Set(credits.map((credit) => credit.resourceId).filter(Boolean))]
+  const preferred = models.includes('SCNet-Max') ? 'SCNet-Max' : models[0]
+  const planModels = [preferred, ...models.filter((model) => model !== preferred)].filter(Boolean).slice(0, 2).join(' / ') || 'SCNet'
   const checked = checkedInToday()
-  const planModels = models.slice(0, 2).join(' / ') || 'SCNet'
   return {
     user: metadata.email || snapshot?.user?.fullName || snapshot?.user?.userName || '超算互联网',
     signIn: 'kept',
@@ -288,8 +284,11 @@ async function claimWithConsole(config, session) {
   return { ok: true, mode: 'cookie', claimed: true, result }
 }
 
-async function performCheckin(config) {
-  const session = runtime.session ?? sessionFromConfig(config)
+async function performCheckin(config, metadata = {}) {
+  const metadataSession = metadata.consoleCookie && metadata.consoleToken
+    ? { cookie: metadata.consoleCookie, token: metadata.consoleToken }
+    : undefined
+  const session = metadataSession ?? runtime.session ?? sessionFromConfig(config)
   let consoleError
   if (session) {
     try {
@@ -466,7 +465,15 @@ export async function SCNetDailyPlugin(input = {}) {
         {
           type: 'oauth',
           label: '从本机 SCNet 客户端自动连接（Windows）',
-          authorize: connectFromClient,
+          authorize() {
+            return {
+              url: 'https://www.scnet.cn/',
+              instructions: '只读取本机已有的 SCNet 登录态，不会要求你在网页里重新登录；读取完成后自动写入 Magpie。',
+              method: 'auto',
+              opened: true,
+              callback: connectFromClient,
+            }
+          },
         },
         {
           type: 'api',
@@ -516,6 +523,30 @@ export async function SCNetDailyPlugin(input = {}) {
         },
       ],
       usage: showUsage,
+      async checkin(getAuth) {
+        let auth
+        try {
+          auth = await getAuth()
+        } catch {
+          return { outcome: 'ineligible', message: '请先登录 SCNet' }
+        }
+        if (auth?.type !== 'api') return { outcome: 'ineligible', message: '请先登录 SCNet' }
+        const config = hostConfig()
+        if (!config.autoCheckin) return { outcome: 'inactive', message: '自动签到已在 DSH 配置中关闭' }
+        const result = await performCheckin(config, auth.metadata ?? {})
+        if (result.ok) {
+          if (result.alreadyClaimed) return { outcome: 'done', message: '今日 3000 万 Tokens 已领取' }
+          runtime.lastDay = todayKey()
+          return { outcome: 'claimed', credit: DAILY_TOKENS, message: '已领取今日 3000 万 Tokens' }
+        }
+        if (/没有可用的 SCNet 控制台会话或客户端/.test(result.error ?? '')) {
+          return { outcome: 'ineligible', message: result.error }
+        }
+        if (/未找到每日 Token 活动/.test(result.error ?? '')) {
+          return { outcome: 'inactive', message: result.error }
+        }
+        return { outcome: 'failed', message: result.error ?? 'SCNet 签到失败' }
+      },
       async loader(getAuth) {
         requireKey(await getAuth())
         return {
@@ -549,7 +580,13 @@ export async function SCNetDailyPlugin(input = {}) {
         if (auth?.type !== 'api' || typeof auth.key !== 'string' || !auth.key.trim()) return fallback
         try {
           const ids = await fetchCatalog(auth.key.trim())
-          return Object.fromEntries(ids.map((id) => [id, model(id, fallback[id])]))
+          // Keep the free-token model first: Magpie's default visibility is
+          // the first 24 entries, and SCNet-Max is what the daily grant feeds.
+          const ordered = [
+            ...DEFAULT_MODELS.filter((id) => ids.includes(id)),
+            ...ids.filter((id) => !DEFAULT_MODELS.includes(id)),
+          ]
+          return Object.fromEntries(ordered.map((id) => [id, model(id, fallback[id])]))
         } catch {
           return fallback
         }

@@ -179,6 +179,62 @@ test('usage reports balance and the daily check-in state from the console sessio
   assert.match(String(requests[0].body), /fixture-account/)
 })
 
+test('auth.checkin claims the daily grant through a stored console session', async () => {
+  const paths = []
+  mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input)
+    paths.push(url.pathname)
+    if (url.pathname.endsWith('/published/list')) {
+      return new Response(JSON.stringify({
+        code: 0,
+        data: { records: [{ marketActivityId: '8pL1aTrZ', activityName: '客户端每日领取Token活动' }] },
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.pathname.endsWith('/redeem-status')) {
+      return new Response(JSON.stringify({ code: 0, data: { activityStatusList: [{ activityCode: '8pL1aTrZ', status: 0 }] } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    if (url.pathname.endsWith('/claim-and-redeem')) {
+      return new Response(JSON.stringify({ code: 0, data: {} }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    throw new Error(`unexpected ${url.pathname}`)
+  })
+  const result = await hooks.auth.checkin(async () => ({
+    type: 'api',
+    metadata: { consoleCookie: 'session=fixture', consoleToken: 'eyJfixture' },
+  }))
+  assert.equal(result.outcome, 'claimed')
+  assert.equal(result.credit, 30_000_000)
+  assert.deepEqual(paths, [
+    '/acx/operation/market/activity/published/list',
+    '/acx/market/coupon/redeem-status',
+    '/acx/market/coupon/claim-and-redeem',
+  ])
+})
+
+test('auth.checkin says done when the daily activity is already claimed', async () => {
+  mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input)
+    if (url.pathname.endsWith('/published/list')) {
+      return new Response(JSON.stringify({ code: 0, data: { records: [{ marketActivityId: '8pL1aTrZ' }] } }), { status: 200 })
+    }
+    if (url.pathname.endsWith('/redeem-status')) {
+      return new Response(JSON.stringify({ code: 0, data: { activityStatusList: [{ activityCode: '8pL1aTrZ', status: 20 }] } }), { status: 200 })
+    }
+    throw new Error('claim should not be called')
+  })
+  const result = await hooks.auth.checkin(async () => ({
+    type: 'api',
+    metadata: { consoleCookie: 'session=fixture', consoleToken: 'eyJfixture' },
+  }))
+  assert.deepEqual(result, { outcome: 'done', message: '今日 3000 万 Tokens 已领取' })
+})
+
 test('usage without a session stays signed in and explains the missing quota link', async () => {
   const usage = await hooks.auth.usage(async () => key())
   assert.equal(usage.signIn, 'kept')
