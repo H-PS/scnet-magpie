@@ -5,6 +5,7 @@
 - **模型调用**：Magpie 里的 Agent 可以直接选择 `scnet-daily/SCNet-Max`、`scnet-daily/GLM-5.4` 等模型。
 - **自动签到**：插件每 5 分钟检查一次，发现今天还没领取时自动领取 `8pL1aTrZ` 每日 Token 活动；重复领取会被 SCNet 当作已领取处理。
 - **额度看板**：账号下显示可用 Tokens、模型分布、最近到期时间和今日签到状态。
+- **网页登录**：登录 Magpie 时选择「打开 SCNet 官网登录（可多账号）」，填写账号备注后会打开独立的 Edge/Chrome 窗口。在官网完成登录后自动读取该账号现有 API Key、控制台 Cookie 和 Token，并保存为单独账号；不读取日常浏览器的密码或 Cookie，也不会创建或重置官网 Key。
 - **多账号登录**：Magpie 原生支持一个 Provider 下保存多条账号凭据；重新执行登录并填写不同的账号备注即可新增，账号备注就是 Magpie 的账号名。
 - **自动轮换**：Provider 使用 `smart` 路由，在多个账号之间按健康度和额度择优；遇到额度/限流错误由 Magpie 自动切换。
 - **账号管理**：登录时选择「管理已保存账号（移除旧 Key）」可以只移除某一条账号记录，不影响其他账号或其他插件。
@@ -70,7 +71,7 @@ Magpie 的 Provider 凭据本来就支持多条账号记录；插件把每个登
    ```sh
    magpie plugin login scnet-daily
    ```
-2. 再登录第二个账号：重新执行 `magpie plugin login scnet-daily`，选择 **从本机客户端导入到指定账号（可多账号）**，填写一个不同备注（例如“小号”）；或者选择 **手动填写 SCNet API Key**，填写该账号自己的 Key 和控制台会话。
+2. 再登录第二个账号：重新执行 `magpie plugin login scnet-daily`，选择 **打开 SCNet 官网登录（可多账号）**，填写不同备注，在弹出的 Edge/Chrome 窗口完成登录；也可以选择 **从本机客户端导入到指定账号** 或 **手动填写 SCNet API Key**。
    ```sh
    magpie plugin login scnet-daily
    ```

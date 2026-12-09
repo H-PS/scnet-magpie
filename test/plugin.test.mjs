@@ -19,11 +19,13 @@ afterEach(() => mock.restoreAll())
 test('entry exposes one plugin and keeps an existing provider configuration', async () => {
   assert.equal(Object.values(await import('../index.mjs')).filter((value) => typeof value === 'function').length, 1)
   assert.equal(hooks.auth.provider, ID)
-  assert.equal(hooks.auth.methods.length, 3)
+  assert.equal(hooks.auth.methods.length, 4)
   assert.equal(hooks.auth.methods[0].type, 'oauth')
   assert.equal(hooks.auth.methods[1].type, 'api')
   assert.equal(hooks.auth.methods[2].keyless, true)
   assert.equal(hooks.auth.methods[2].prompts[0].key, 'label')
+  assert.equal(hooks.auth.methods[3].keyless, true)
+  assert.match(String(hooks.auth.methods[3].label), /官网登录/)
 
   const config = {}
   await hooks.config(config)

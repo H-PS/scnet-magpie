@@ -55,6 +55,18 @@ test('claims the daily code and treats an idempotent 1004 as already claimed', a
   assert.deepEqual(bodies, [{ activityCode: DAILY }])
 })
 
+test('cookie-only requests omit the Token header', async () => {
+  let headers
+  mock.method(globalThis, 'fetch', async (_input, init) => {
+    headers = init.headers
+    return json({ code: 0, data: { records: [] } })
+  })
+  const cookieOnly = new ScnetConsole({ consoleCookie: COOKIE, cookieOnly: true })
+  await cookieOnly.listActivities()
+  assert.equal(Object.hasOwn(headers, 'Token'), false)
+  assert.equal(headers.Cookie, COOKIE)
+})
+
 test('reads free-token resources for the resolved account', async () => {
   mock.method(globalThis, 'fetch', async (input, init) => {
     const url = new URL(input)

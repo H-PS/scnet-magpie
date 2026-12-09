@@ -10,10 +10,12 @@
 
 import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 
 import { ScnetBridge, findClientExe, readRuntime } from './lib/bridge.js'
+import { BrowserLoginSession } from './lib/browser-login.mjs'
 import { ScnetConsole } from './lib/console.js'
 import { loadConfig, loadState, normalizeConfig, todayKey } from './lib/config.js'
 
@@ -557,6 +559,38 @@ function accountManagement({ directory, client }) {
   }
 }
 
+async function browserAuthorize(inputs = {}) {
+  const label = String(inputs.label ?? '').trim().slice(0, 60)
+  if (label === '') return { type: 'failed', error: '请先填写账号备注' }
+  const session = new BrowserLoginSession({
+    profileDir: join(homedir(), '.config', 'magpie', 'scnet-browser-profile'),
+    config: hostConfig(),
+    timeoutMs: 5 * 60_000,
+  })
+  try {
+    await session.start()
+  } catch (error) {
+    return { type: 'failed', error: error?.message || '网页登录窗口打开失败' }
+  }
+  const result = await session.wait()
+  if (!result?.ok) return { type: 'failed', error: result?.error || '网页登录未完成' }
+  return {
+    type: 'success',
+    key: result.key,
+    metadata: {
+      email: `超算互联网 · ${label}`,
+      user: result.label,
+      accountId: result.accountId,
+      models: result.models,
+      plan: 'custom',
+      quota: 'console',
+      consoleCookie: result.cookie,
+      consoleToken: result.token,
+      source: 'web-console',
+    },
+  }
+}
+
 export async function SCNetDailyPlugin(input = {}) {
   const hosted = input && (input.project?.id === 'magpie' || typeof input.directory === 'string' || input.client)
   if (hosted) startAutoCheckin()
@@ -636,6 +670,14 @@ export async function SCNetDailyPlugin(input = {}) {
           placeholder: '例如：主账号 / 工作账号 / 小号',
           prompts: [accountLabelPrompt()],
           authorize: connectFromClient,
+        },
+        {
+          type: 'api',
+          keyless: true,
+          label: '打开 SCNet 官网登录（可多账号）',
+          placeholder: '例如：主账号 / 工作账号 / 小号',
+          prompts: [accountLabelPrompt()],
+          authorize: browserAuthorize,
         },
         ...(input.directory && typeof input.client?.auth?.remove === 'function' ? [accountManagement(input)] : []),
       ],
