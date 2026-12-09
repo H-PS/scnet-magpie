@@ -140,6 +140,10 @@ Magpie 会在北京时间每天按**每条账号记录**调用插件的 `auth.ch
 
 - API Key 和可选的控制台会话保存在 Magpie 自己的插件凭据中，不写入日志。
 - 每条账号记录独立保存；账号管理只会删除 Magpie 中的单条记录，不会调用 SCNet 的 Key 撤销接口。
+- 账号管理列表只显示账号备注或掩码后的 `accountId`，不会显示完整 API Key、Cookie、Token 或真实账号 ID。
+- 额度、签到状态和错误提示会先脱敏；上游报错里如果带出 `sk-` Key、JWT、Cookie 或长账号 ID，会替换成 `••••`。
+- `C:\Users\<你>\.config\magpie\plugin-auth.json` 是本机明文凭据文件，**不要提交、截图或发给别人**；它由 Magpie 自己管理，不应放进任何 Git 仓库。
+- 网页登录使用独立 profile `C:\Users\<你>\.config\magpie\scnet-browser-profile`，里面是登录 Cookie；不用时可以直接删除，不影响已保存的账号。
 - 模型请求只发往 `https://api.scnet.cn/api/llm/v1/chat/completions`，并拒绝其他域名、路径和重定向。
 - 控制台请求只发往 `https://www.scnet.cn/acx/...` 的固定接口。
 - 插件不会创建或撤销 Key、不会购买套餐、不会读取浏览器密码或其他网站数据。

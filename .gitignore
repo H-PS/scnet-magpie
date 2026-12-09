@@ -1,3 +1,8 @@
 node_modules/
 .DS_Store
 *.log
+.env
+# Local Magpie credentials and browser sessions
+plugin-auth.json
+plugin-providers.json
+scnet-browser-profile/

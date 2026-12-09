@@ -49,7 +49,7 @@ test('manual sign-in requires a useful account label', () => {
     label: '主账号',
     quota: 'console',
     consoleCookie: 'session=1',
-    consoleToken: 'eyJhbGciOiJIUzI1NiJ9.fixture.signature',
+    consoleToken: 'eyJfixture',
   }).type, 'success')
   assert.match(method.prompts[0].validate('a'.repeat(61)), /1–60/)
 })
@@ -283,6 +283,7 @@ test('account management only removes the confirmed Magpie account', async () =>
   writeFileSync(file, JSON.stringify({
     'scnet-daily': { type: 'api', key: 'sk-main', metadata: { email: '主账号' } },
     'scnet-daily#alt': { type: 'api', key: 'sk-alt', metadata: { email: '备用账号' } },
+    'scnet-daily#id-only': { type: 'api', key: 'sk-id-only', metadata: { accountId: '1234567890123456789' } },
     other: { type: 'api', key: 'sk-other', metadata: { email: '其他插件' } },
   }))
   writeFileSync(join(directory, '.scnet-connect.json'), JSON.stringify({ autoCheckin: false }))
@@ -304,7 +305,9 @@ test('account management only removes the confirmed Magpie account', async () =>
   assert.ok(manage)
   const list = await manage.ask()
   assert.equal(list.type, 'select')
-  assert.equal(list.options.length, 2)
+  assert.equal(list.options.length, 3)
+  assert.equal(list.options.some((option) => String(option.label).includes('1234567890123456789')), false)
+  assert.equal(list.options.some((option) => String(option.label).includes('1234••••6789')), true)
   const token = list.options[0].value
   const confirm = await manage.ask({ account: token })
   assert.equal(confirm.key, 'confirm')
@@ -315,5 +318,5 @@ test('account management only removes the confirmed Magpie account', async () =>
   assert.equal(Object.hasOwn(left, 'other'), true)
   assert.equal(Object.hasOwn(left, 'scnet-daily'), false)
   assert.equal(Object.hasOwn(left, 'scnet-daily#alt'), true)
-  assert.equal(Object.keys(left).filter((key) => key.startsWith('scnet-daily')).length, 1)
+  assert.equal(Object.keys(left).filter((key) => key.startsWith('scnet-daily')).length, 2)
 })

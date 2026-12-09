@@ -58,6 +58,22 @@ const runtime = globalThis[runtimeKey] ??= {
 runtime.lastDayByAccount ??= new Map()
 let catalogCache
 
+function redact(value) {
+  return String(value ?? '')
+    .replace(/sk-[A-Za-z0-9_-]{8,}/g, 'sk-••••')
+    .replace(/eyJ[A-Za-z0-9._-]{20,}/g, 'eyJ••••')
+    .replace(/((?:apiKey|Authorization|Cookie|Token|consoleCookie|consoleToken)\s*[:=]\s*)[^\s,;]+/gi, '$1••••')
+    .replace(/(accountId\s*[:=]\s*)\d{6,}/gi, '$1••••')
+    .slice(0, 500)
+}
+
+function maskAccountId(value) {
+  const text = String(value ?? '')
+  if (text === '') return ''
+  if (text.length <= 8) return '••••'
+  return `${text.slice(0, 4)}••••${text.slice(-4)}`
+}
+
 function hostConfig() {
   try {
     return loadConfig()
@@ -288,7 +304,7 @@ async function showUsage(getAuth) {
     if (!snapshot) return { ...base, error: '未连接 SCNet 控制台或客户端，暂时无法读取免费额度；模型调用不受影响' }
     return buildUsage(snapshot, metadata)
   } catch (error) {
-    return { ...base, error: error instanceof Error ? error.message : String(error) }
+    return { ...base, error: redact(error instanceof Error ? error.message : String(error)) }
   }
 }
 
@@ -342,7 +358,7 @@ async function performCheckin(config, metadata = {}) {
   return {
     ok: false,
     error: consoleError instanceof Error
-      ? consoleError.message
+      ? redact(consoleError.message)
       : '没有可用的 SCNet 控制台会话或客户端，暂时无法自动签到',
   }
 }
@@ -366,10 +382,10 @@ async function tick() {
       runtime.lastResult = result
       runtime.lastError = ''
     } else {
-      runtime.lastError = result?.error ?? '自动签到未完成'
+      runtime.lastError = redact(result?.error ?? '自动签到未完成')
     }
   } catch (error) {
-    runtime.lastError = error instanceof Error ? error.message : String(error)
+    runtime.lastError = redact(error instanceof Error ? error.message : String(error))
   } finally {
     runtime.inFlight = false
   }
@@ -434,7 +450,7 @@ async function connectFromClient(inputs = {}) {
   } catch (error) {
     return {
       type: 'failed',
-      error: error instanceof Error ? error.message : String(error),
+      error: redact(error instanceof Error ? error.message : String(error)),
     }
   } finally {
     bridge.close()
@@ -514,7 +530,7 @@ function accountManagement({ directory, client }) {
         const options = Object.entries(stored)
           .sort(([a], [b]) => a.localeCompare(b))
           .map(([key, auth], index) => {
-            const label = String(auth?.metadata?.email || auth?.accountId || `旧 API Key${typeof auth?.key === 'string' && auth.key.length >= 12 ? ` …${auth.key.slice(-4)}` : ''}`).slice(0, 160)
+            const label = String(auth?.metadata?.email || maskAccountId(auth?.metadata?.accountId || auth?.accountId) || `旧 API Key${typeof auth?.key === 'string' && auth.key.length >= 12 ? ` …${auth.key.slice(-4)}` : ''}`).slice(0, 160)
             const token = randomUUID()
             choices.set(token, { key, label, fingerprint: fingerprint(auth), until: Date.now() + 300_000 })
             return { label: `${label} · 记录 ${index + 1}`, value: token, hint: '仅移除这条本机保存记录，不撤销官网 Key' }
@@ -570,10 +586,10 @@ async function browserAuthorize(inputs = {}) {
   try {
     await session.start()
   } catch (error) {
-    return { type: 'failed', error: error?.message || '网页登录窗口打开失败' }
+    return { type: 'failed', error: redact(error?.message || '网页登录窗口打开失败') }
   }
   const result = await session.wait()
-  if (!result?.ok) return { type: 'failed', error: result?.error || '网页登录未完成' }
+  if (!result?.ok) return { type: 'failed', error: redact(result?.error || '网页登录未完成') }
   return {
     type: 'success',
     key: result.key,
@@ -704,12 +720,12 @@ export async function SCNetDailyPlugin(input = {}) {
           return { outcome: 'claimed', credit: DAILY_TOKENS, message: '已领取今日 3000 万 Tokens' }
         }
         if (/没有可用的 SCNet 控制台会话或客户端/.test(result.error ?? '')) {
-          return { outcome: 'ineligible', message: result.error }
+          return { outcome: 'ineligible', message: redact(result.error) }
         }
         if (/未找到每日 Token 活动/.test(result.error ?? '')) {
-          return { outcome: 'inactive', message: result.error }
+          return { outcome: 'inactive', message: redact(result.error) }
         }
-        return { outcome: 'failed', message: result.error ?? 'SCNet 签到失败' }
+        return { outcome: 'failed', message: redact(result.error ?? 'SCNet 签到失败') }
       },
       async loader(getAuth) {
         requireKey(await getAuth())
