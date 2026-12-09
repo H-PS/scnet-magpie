@@ -5,6 +5,9 @@
 - **模型调用**：Magpie 里的 Agent 可以直接选择 `scnet-daily/SCNet-Max`、`scnet-daily/GLM-5.4` 等模型。
 - **自动签到**：插件每 5 分钟检查一次，发现今天还没领取时自动领取 `8pL1aTrZ` 每日 Token 活动；重复领取会被 SCNet 当作已领取处理。
 - **额度看板**：账号下显示可用 Tokens、模型分布、最近到期时间和今日签到状态。
+- **多账号登录**：Magpie 原生支持一个 Provider 下保存多条账号凭据；重新执行登录并填写不同的账号备注即可新增，账号备注就是 Magpie 的账号名。
+- **自动轮换**：Provider 使用 `smart` 路由，在多个账号之间按健康度和额度择优；遇到额度/限流错误由 Magpie 自动切换。
+- **账号管理**：登录时选择「管理已保存账号（移除旧 Key）」可以只移除某一条账号记录，不影响其他账号或其他插件。
 - **两种接入**：Windows 上可以从本机 SCNet 客户端/DSH 配置自动读取 Key 和控制台会话；也可以手动填写 Key。
 - **不创建、不重置 Key**：只读取已有凭据，不购买套餐，不修改 SCNet 账号设置。
 
@@ -37,6 +40,8 @@ magpie plugin login scnet-daily
 
 整个过程不会创建新 Key。第一次连接时如果客户端未运行，可能需要等待客户端启动。
 
+要新增第二个账号，不要重复点这个“快速连接”入口（它会更新默认账号），请选择 **从本机客户端导入到指定账号（可多账号）**，填写不同备注后再导入；这适合先在 SCNet 客户端切换到另一个账号，再把它加入 Magpie。
+
 ### 方式二：手动填写 API Key
 
 选择 **手动填写 SCNet API Key**，填写：
@@ -57,6 +62,28 @@ magpie plugin login scnet-daily
 
 Cookie 和 Token 都是登录凭据，不要发到 Issue、聊天或截图里。
 
+## 多账号登录与轮换
+
+Magpie 的 Provider 凭据本来就支持多条账号记录；插件把每个登录记录当作独立 SCNet 账号处理：
+
+1. 先正常登录主账号：
+   ```sh
+   magpie plugin login scnet-daily
+   ```
+2. 再登录第二个账号：重新执行 `magpie plugin login scnet-daily`，选择 **从本机客户端导入到指定账号（可多账号）**，填写一个不同备注（例如“小号”）；或者选择 **手动填写 SCNet API Key**，填写该账号自己的 Key 和控制台会话。
+   ```sh
+   magpie plugin login scnet-daily
+   ```
+   命令行里的 `--account <名字>` 是“重新登录已有账号”，不是新增账号的备注；新增账号靠登录时填写新的备注。同名备注会更新原账号，不会产生重复记录。
+3. 在 Magpie 的供应商设置里把 `scnet-daily` 的路由设为 `smart`（或直接执行）：
+   ```sh
+   magpie provider set scnet-daily routing=smart
+   ```
+   `smart` 会在账号之间按健康度和额度择优；遇到 401/402/429 等账号级错误时切换到下一条记录。
+4. 每个账号的额度看板和 `auth.checkin` 都独立运行；签到状态不会因为主账号已领取就误判小号已领取。
+
+要移除某一条旧账号记录，运行 `magpie plugin login scnet-daily`，选择 **管理已保存账号（移除旧 Key）**；它只删除 Magpie 保存的那一条记录，不会撤销 SCNet 官网 Key，也不会影响其他账号。`magpie plugin logout scnet-daily` 会一次清除所有账号，请谨慎使用。
+
 ## 模型
 
 - 登录后插件会读取 SCNet 的 `/models` 目录，模型显示为 `scnet-daily/<模型 ID>`。
@@ -73,7 +100,7 @@ Cookie 和 Token 都是登录凭据，不要发到 Issue、聊天或截图里。
 
 签到只针对每日 Token 活动 `8pL1aTrZ`，不会遍历并误领“双十一”等其他活动。领取接口是幂等的，重复执行不会重复发奖。
 
-Magpie 会在北京时间每天按账号调用插件的 `auth.checkin`；插件自身也保留每 5 分钟一次的兜底检查，两者都只会得到一次实际领取。
+Magpie 会在北京时间每天按**每条账号记录**调用插件的 `auth.checkin`；插件自身也保留每 5 分钟一次的兜底检查。每个账号的今日签到状态分别记录，不会因为主账号已领取就跳过小号。
 
 > SCNet 的免费额度通常有有效期，当前每日 3000 万 Tokens 主要进入 `SCNet-Max`。到期时间和可用模型以 SCNet 控制台为准。
 
@@ -111,6 +138,7 @@ Magpie 会在北京时间每天按账号调用插件的 `auth.checkin`；插件�
 ## 隐私与安全
 
 - API Key 和可选的控制台会话保存在 Magpie 自己的插件凭据中，不写入日志。
+- 每条账号记录独立保存；账号管理只会删除 Magpie 中的单条记录，不会调用 SCNet 的 Key 撤销接口。
 - 模型请求只发往 `https://api.scnet.cn/api/llm/v1/chat/completions`，并拒绝其他域名、路径和重定向。
 - 控制台请求只发往 `https://www.scnet.cn/acx/...` 的固定接口。
 - 插件不会创建或撤销 Key、不会购买套餐、不会读取浏览器密码或其他网站数据。

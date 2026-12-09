@@ -9,6 +9,9 @@
  */
 
 import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
 
 import { ScnetBridge, findClientExe, readRuntime } from './lib/bridge.js'
 import { ScnetConsole } from './lib/console.js'
@@ -44,11 +47,13 @@ const runtime = globalThis[runtimeKey] ??= {
   started: false,
   inFlight: false,
   lastDay: '',
+  lastDayByAccount: new Map(),
   lastResult: null,
   lastError: '',
   session: null,
   timer: undefined,
 }
+runtime.lastDayByAccount ??= new Map()
 let catalogCache
 
 function hostConfig() {
@@ -149,10 +154,23 @@ function earliestExpiry(credits) {
   return timestamps.length ? new Date(Math.min(...timestamps)).toISOString() : undefined
 }
 
-function checkedInToday() {
-  if (runtime.lastDay === todayKey()) return true
+function accountKey(metadata = {}) {
+  return String(metadata.accountId || metadata.email || '').trim()
+}
+
+function checkedInToday(metadata = {}) {
+  const day = todayKey()
+  const key = accountKey(metadata)
+  if (key !== '' && runtime.lastDayByAccount.get(key) === day) return true
   const state = loadState()
-  return state.lastCheckinDay === todayKey() && state.lastCheckinOk
+  if (key !== '' && state.accountStates?.[key]?.lastCheckinDay === day && state.accountStates[key].lastCheckinOk === true) return true
+  if (key !== '' && state.accountStates) {
+    for (const entry of Object.values(state.accountStates)) {
+      if (entry?.accountId === key && entry.lastCheckinDay === day && entry.lastCheckinOk === true) return true
+    }
+  }
+  // Legacy single-account state has no account key.
+  return key === '' && state.lastCheckinDay === day && state.lastCheckinOk === true
 }
 
 function creditList(value) {
@@ -167,14 +185,16 @@ function creditList(value) {
     .sort((left, right) => right.balance - left.balance)
 }
 
-async function readConsoleQuota(config, session, accountId) {
+async function readConsoleQuota(config, session, accountId, { hostAccountFallback = true } = {}) {
+  const fallbackAccountId = hostAccountFallback ? config.accountId || loadState().accountId : ''
+  const effectiveAccountId = accountId || fallbackAccountId
   const consoleApi = new ScnetConsole({
     ...config,
     consoleCookie: session.cookie,
     consoleToken: session.token,
-    accountId: accountId || config.accountId || loadState().accountId,
+    accountId: effectiveAccountId,
   })
-  const credits = creditList(await consoleApi.freeCredits(accountId || config.accountId || loadState().accountId))
+  const credits = creditList(await consoleApi.freeCredits(effectiveAccountId))
   return {
     credits,
     totalBalance: credits.reduce((sum, credit) => sum + credit.balance, 0),
@@ -202,23 +222,27 @@ async function readClientQuota(config) {
 
 async function readQuota(metadata = {}) {
   const config = hostConfig()
+  const source = String(metadata.source ?? '')
+  const allowHostFallback = source === '' || source === 'dsh' || source === 'client'
   const metadataSession = metadata.consoleCookie && metadata.consoleToken
     ? { cookie: metadata.consoleCookie, token: metadata.consoleToken }
     : undefined
-  const session = metadataSession ?? sessionFromConfig(config)
+  const session = metadataSession ?? (allowHostFallback ? sessionFromConfig(config) : undefined)
   let consoleError
   if (session) {
     try {
-      return await readConsoleQuota(config, session, metadata.accountId)
+      return await readConsoleQuota(config, session, metadata.accountId, { hostAccountFallback: allowHostFallback })
     } catch (error) {
       consoleError = error
     }
   }
-  try {
-    const fromClient = await readClientQuota(config)
-    if (fromClient) return fromClient
-  } catch (error) {
-    if (!consoleError) consoleError = error
+  if (allowHostFallback) {
+    try {
+      const fromClient = await readClientQuota(config)
+      if (fromClient) return fromClient
+    } catch (error) {
+      if (!consoleError) consoleError = error
+    }
   }
   if (consoleError) throw consoleError
   return undefined
@@ -230,7 +254,7 @@ function buildUsage(snapshot, metadata = {}) {
   const models = [...new Set(credits.map((credit) => credit.resourceId).filter(Boolean))]
   const preferred = models.includes('SCNet-Max') ? 'SCNet-Max' : models[0]
   const planModels = [preferred, ...models.filter((model) => model !== preferred)].filter(Boolean).slice(0, 2).join(' / ') || 'SCNet'
-  const checked = checkedInToday()
+  const checked = checkedInToday(metadata)
   return {
     user: metadata.email || snapshot?.user?.fullName || snapshot?.user?.userName || '超算互联网',
     signIn: 'kept',
@@ -285,10 +309,12 @@ async function claimWithConsole(config, session) {
 }
 
 async function performCheckin(config, metadata = {}) {
+  const source = String(metadata.source ?? '')
+  const allowHostFallback = source === '' || source === 'dsh' || source === 'client'
   const metadataSession = metadata.consoleCookie && metadata.consoleToken
     ? { cookie: metadata.consoleCookie, token: metadata.consoleToken }
     : undefined
-  const session = metadataSession ?? runtime.session ?? sessionFromConfig(config)
+  const session = metadataSession ?? (allowHostFallback ? runtime.session ?? sessionFromConfig(config) : undefined)
   let consoleError
   if (session) {
     try {
@@ -297,7 +323,7 @@ async function performCheckin(config, metadata = {}) {
       consoleError = error
     }
   }
-  if (process.platform === 'win32' || config.clientExe) {
+  if (allowHostFallback && (process.platform === 'win32' || config.clientExe)) {
     const bridge = new ScnetBridge(config, { autoLaunch: false })
     try {
       const result = await bridge.checkin({ claim: true, allowLaunch: false })
@@ -357,15 +383,16 @@ function startAutoCheckin() {
   runtime.timer = timer
 }
 
-async function connectFromClient() {
+async function connectFromClient(inputs = {}) {
   const config = hostConfig()
+  const label = String(inputs.account ?? inputs.label ?? '').trim().slice(0, 60)
   if (config.apiKey) {
     rememberSession(sessionFromConfig(config))
     return {
       type: 'success',
       key: config.apiKey,
       metadata: {
-        email: '超算互联网 · 本机已连接账号',
+        email: label ? `超算互联网 · ${label}` : '超算互联网 · 本机已连接账号',
         models: config.models.join(','),
         consoleCookie: config.consoleCookie,
         consoleToken: config.consoleToken,
@@ -394,7 +421,7 @@ async function connectFromClient() {
       type: 'success',
       key: imported.apiKey,
       metadata: {
-        email: `超算互联网 · ${imported.name || 'SCNet'}`,
+        email: label ? `超算互联网 · ${label}` : `超算互联网 · ${imported.name || 'SCNet'}`,
         models: imported.modelNames || config.models.join(','),
         consoleCookie: session.cookie,
         consoleToken: session.token,
@@ -409,6 +436,18 @@ async function connectFromClient() {
     }
   } finally {
     bridge.close()
+  }
+}
+
+function accountLabelPrompt() {
+  return {
+    type: 'text',
+    key: 'label',
+    message: '账号备注 · 每个账号请使用不同名称（同名登录会更新原账号）',
+    placeholder: '例如：主账号 / 工作账号 / 小号',
+    validate: (value) => typeof value !== 'string' || !value.trim() || value.trim().length > 60 || /[\x00-\x1f\x7f]/.test(value)
+      ? '请输入 1–60 字的账号备注，不要填写 API Key'
+      : undefined,
   }
 }
 
@@ -443,6 +482,81 @@ function manualAuthorize(inputs = {}) {
   }
 }
 
+function accountManagement({ directory, client }) {
+  const choices = new Map()
+  const fingerprint = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+  async function accounts() {
+    try {
+      const all = JSON.parse(await readFile(join(directory, 'plugin-auth.json'), 'utf8'))
+      if (!all || typeof all !== 'object' || Array.isArray(all)) throw new Error()
+      return Object.fromEntries(Object.entries(all).filter(([key]) => key === ID || key.startsWith(`${ID}#`)))
+    } catch (error) {
+      if (error.code === 'ENOENT') return {}
+      throw new Error('无法读取已保存账号，未做任何修改；请关闭管理后重试')
+    }
+  }
+  const done = (label) => ({
+    type: 'select',
+    key: 'done',
+    message: `已移除「${label}」。其他账号与官网 Key 不变。点击「取消 / Cancel」关闭管理，重新打开供应商查看。`,
+    options: [],
+  })
+  return {
+    type: 'api',
+    keyless: true,
+    label: '管理已保存账号（移除旧 Key）',
+    async ask(inputs = {}) {
+      for (const [token, choice] of choices) if (choice.until < Date.now()) choices.delete(token)
+      if (!inputs.account) {
+        const stored = await accounts()
+        const options = Object.entries(stored)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([key, auth], index) => {
+            const label = String(auth?.metadata?.email || auth?.accountId || `旧 API Key${typeof auth?.key === 'string' && auth.key.length >= 12 ? ` …${auth.key.slice(-4)}` : ''}`).slice(0, 160)
+            const token = randomUUID()
+            choices.set(token, { key, label, fingerprint: fingerprint(auth), until: Date.now() + 300_000 })
+            return { label: `${label} · 记录 ${index + 1}`, value: token, hint: '仅移除这条本机保存记录，不撤销官网 Key' }
+          })
+        return {
+          type: 'select',
+          key: 'account',
+          message: options.length ? '选择要移除的超算互联网账号 / 旧 Key' : '没有已保存的超算互联网账号，点击「取消 / Cancel」关闭管理',
+          options,
+        }
+      }
+      const selected = choices.get(inputs.account)
+      if (!selected) throw new Error('账号列表已过期，请重新打开账号管理')
+      if (!inputs.confirm) {
+        selected.confirm ??= randomUUID()
+        return {
+          type: 'select',
+          key: 'confirm',
+          message: `移除「${selected.label}」？只清除此账号在 Magpie 保存的 Key 与 Cookie，不撤销官网 Key。`,
+          options: [{ label: '确认移除这个账号', value: selected.confirm }],
+        }
+      }
+      if (!selected.confirm || inputs.confirm !== selected.confirm) throw new Error('请先选择账号并确认移除')
+      selected.result ??= (async () => {
+        const current = await accounts()
+        if (!Object.hasOwn(current, selected.key) || fingerprint(current[selected.key]) !== selected.fingerprint) {
+          throw new Error('账号已变化，请重新打开管理并确认，未移除任何账号')
+        }
+        try {
+          await client.auth.remove({ path: { id: selected.key } })
+        } catch {
+          throw new Error('移除未完成，请关闭管理后重新读取账号')
+        }
+        if (Object.hasOwn(await accounts(), selected.key)) throw new Error('账号仍在保存列表中，请关闭管理后重试')
+        return done(selected.label)
+      })()
+      return selected.result
+    },
+    async authorize() {
+      return { type: 'failed', error: '账号管理不用于登录，请选择账号并确认移除' }
+    },
+  }
+}
+
 export async function SCNetDailyPlugin(input = {}) {
   const hosted = input && (input.project?.id === 'magpie' || typeof input.directory === 'string' || input.client)
   if (hosted) startAutoCheckin()
@@ -454,8 +568,10 @@ export async function SCNetDailyPlugin(input = {}) {
         name: '超算互联网 · SCNet 每日额度',
         npm: NPM,
         api: BASE,
+        routing: 'smart',
         models: defaultModels(),
       }
+      if (config.provider[ID].routing === undefined) config.provider[ID].routing = 'smart'
     },
 
     auth: {
@@ -480,15 +596,7 @@ export async function SCNetDailyPlugin(input = {}) {
           label: '手动填写 SCNet API Key',
           placeholder: '粘贴 sk- 开头的 SCNet 通用 API Key',
           prompts: [
-            {
-              type: 'text',
-              key: 'label',
-              message: '账号备注 · 用于区分多个 SCNet 账号',
-              placeholder: '例如：主账号 / 工作账号',
-              validate: (value) => typeof value !== 'string' || !value.trim() || value.trim().length > 60 || /[\x00-\x1f\x7f]/.test(value)
-                ? '请输入 1–60 字的账号备注，不要填写 API Key'
-                : undefined,
-            },
+            accountLabelPrompt(),
             {
               type: 'select',
               key: 'quota',
@@ -521,6 +629,15 @@ export async function SCNetDailyPlugin(input = {}) {
           ],
           authorize: manualAuthorize,
         },
+        {
+          type: 'api',
+          keyless: true,
+          label: '从本机客户端导入到指定账号（可多账号）',
+          placeholder: '例如：主账号 / 工作账号 / 小号',
+          prompts: [accountLabelPrompt()],
+          authorize: connectFromClient,
+        },
+        ...(input.directory && typeof input.client?.auth?.remove === 'function' ? [accountManagement(input)] : []),
       ],
       usage: showUsage,
       async checkin(getAuth) {
@@ -533,10 +650,15 @@ export async function SCNetDailyPlugin(input = {}) {
         if (auth?.type !== 'api') return { outcome: 'ineligible', message: '请先登录 SCNet' }
         const config = hostConfig()
         if (!config.autoCheckin) return { outcome: 'inactive', message: '自动签到已在 DSH 配置中关闭' }
-        const result = await performCheckin(config, auth.metadata ?? {})
+        const metadata = auth.metadata ?? {}
+        const result = await performCheckin(config, metadata)
         if (result.ok) {
+          const day = todayKey()
+          const key = accountKey(metadata)
+          if (key !== '') runtime.lastDayByAccount.set(key, day)
+          if (String(metadata.source ?? '') === '' || String(metadata.source ?? '') === 'dsh') runtime.lastDay = day
           if (result.alreadyClaimed) return { outcome: 'done', message: '今日 3000 万 Tokens 已领取' }
-          runtime.lastDay = todayKey()
+          runtime.lastResult = result
           return { outcome: 'claimed', credit: DAILY_TOKENS, message: '已领取今日 3000 万 Tokens' }
         }
         if (/没有可用的 SCNet 控制台会话或客户端/.test(result.error ?? '')) {

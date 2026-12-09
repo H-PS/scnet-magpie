@@ -1,6 +1,6 @@
 {
   "name": "scnet-daily",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "超算互联网 SCNet 每日 3000 万 Tokens 自动签到与 OpenAI 兼容模型接入（Magpie 插件）",
   "type": "module",
   "main": "./index.mjs",

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, test, mock } from 'node:test'
@@ -19,13 +19,16 @@ afterEach(() => mock.restoreAll())
 test('entry exposes one plugin and keeps an existing provider configuration', async () => {
   assert.equal(Object.values(await import('../index.mjs')).filter((value) => typeof value === 'function').length, 1)
   assert.equal(hooks.auth.provider, ID)
-  assert.equal(hooks.auth.methods.length, 2)
+  assert.equal(hooks.auth.methods.length, 3)
   assert.equal(hooks.auth.methods[0].type, 'oauth')
   assert.equal(hooks.auth.methods[1].type, 'api')
+  assert.equal(hooks.auth.methods[2].keyless, true)
+  assert.equal(hooks.auth.methods[2].prompts[0].key, 'label')
 
   const config = {}
   await hooks.config(config)
   assert.equal(config.provider[ID].api, BASE)
+  assert.equal(config.provider[ID].routing, 'smart')
   assert.equal(config.provider[ID].models['SCNet-Max'].tool_call, true)
 
   const own = { name: 'My SCNet', models: { personal: {} } }
@@ -179,6 +182,37 @@ test('usage reports balance and the daily check-in state from the console sessio
   assert.match(String(requests[0].body), /fixture-account/)
 })
 
+test('a manual console account never falls back to the host account id', async () => {
+  const stateFile = join(process.env.DSH_HOME, '.scnet-connect-state.json')
+  writeFileSync(stateFile, JSON.stringify({ accountId: 'host-account-should-not-leak' }))
+  const bodies = []
+  mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(typeof input === 'string' ? input : input.url)
+    bodies.push({ path: url.pathname, body: String(init?.body ?? '') })
+    return new Response(JSON.stringify({ code: 0, data: { list: [] } }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  })
+  try {
+    const auth = {
+      type: 'api',
+      key: 'sk-manual',
+      metadata: {
+        email: '超算互联网 · 小号',
+        source: 'manual-console',
+        consoleCookie: 'session=fixture',
+        consoleToken: 'eyJfixture',
+      },
+    }
+    await hooks.auth.usage(async () => auth)
+    assert.equal(bodies.length > 0, true)
+    assert.equal(bodies.some((row) => row.body.includes('host-account-should-not-leak')), false)
+  } finally {
+    writeFileSync(stateFile, '{}')
+  }
+})
+
 test('auth.checkin claims the daily grant through a stored console session', async () => {
   const paths = []
   mock.method(globalThis, 'fetch', async (input) => {
@@ -239,4 +273,45 @@ test('usage without a session stays signed in and explains the missing quota lin
   const usage = await hooks.auth.usage(async () => key())
   assert.equal(usage.signIn, 'kept')
   assert.match(usage.error, /未连接 SCNet 控制台或客户端/)
+})
+
+test('account management only removes the confirmed Magpie account', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'scnet-daily-accounts-'))
+  const file = join(directory, 'plugin-auth.json')
+  writeFileSync(file, JSON.stringify({
+    'scnet-daily': { type: 'api', key: 'sk-main', metadata: { email: '主账号' } },
+    'scnet-daily#alt': { type: 'api', key: 'sk-alt', metadata: { email: '备用账号' } },
+    other: { type: 'api', key: 'sk-other', metadata: { email: '其他插件' } },
+  }))
+  writeFileSync(join(directory, '.scnet-connect.json'), JSON.stringify({ autoCheckin: false }))
+  const removed = []
+  const plugin = await SCNetDailyPlugin({
+    directory,
+    client: {
+      auth: {
+        async remove({ path }) {
+          removed.push(path.id)
+          const all = JSON.parse(readFileSync(file, 'utf8'))
+          delete all[path.id]
+          writeFileSync(file, JSON.stringify(all))
+        },
+      },
+    },
+  })
+  const manage = plugin.auth.methods.find((method) => String(method.label).includes('管理已保存账号'))
+  assert.ok(manage)
+  const list = await manage.ask()
+  assert.equal(list.type, 'select')
+  assert.equal(list.options.length, 2)
+  const token = list.options[0].value
+  const confirm = await manage.ask({ account: token })
+  assert.equal(confirm.key, 'confirm')
+  const done = await manage.ask({ account: token, confirm: confirm.options[0].value })
+  assert.match(done.message, /已移除/)
+  assert.equal(removed.length, 1)
+  const left = JSON.parse(readFileSync(file, 'utf8'))
+  assert.equal(Object.hasOwn(left, 'other'), true)
+  assert.equal(Object.hasOwn(left, 'scnet-daily'), false)
+  assert.equal(Object.hasOwn(left, 'scnet-daily#alt'), true)
+  assert.equal(Object.keys(left).filter((key) => key.startsWith('scnet-daily')).length, 1)
 })
