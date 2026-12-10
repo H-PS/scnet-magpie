@@ -6,7 +6,7 @@
 - **自动签到**：插件每 5 分钟检查一次，发现今天还没领取时自动领取 `8pL1aTrZ` 每日 Token 活动；重复领取会被 SCNet 当作已领取处理。
 - **额度看板**：账号下显示可用 Tokens、模型分布、最近到期时间和今日签到状态。
 - **网页登录**：登录 Magpie 时选择「打开 SCNet 官网登录（可多账号）」，填写账号备注后会打开独立的 Edge/Chrome 窗口。在官网完成登录后自动读取该账号现有 API Key、控制台 Cookie 和 Token，并保存为单独账号；不读取日常浏览器的密码或 Cookie，也不会创建或重置官网 Key。
-- **多账号登录**：Magpie 原生支持一个 Provider 下保存多条账号凭据；重新执行登录并填写不同的账号备注即可新增，账号备注就是 Magpie 的账号名。
+- **多账号登录**：Magpie 原生支持一个 Provider 下保存多条账号凭据；重新执行登录并填写不同的账号备注即可新增，账号备注就是 Magpie 的账号名。每个备注对应独立的浏览器 profile（`~/.config/magpie/scnet-browser-profiles/<备注哈希>`），登录态不会互相覆盖。
 - **自动轮换**：Provider 使用 `smart` 路由，在多个账号之间按健康度和额度择优；遇到额度/限流错误由 Magpie 自动切换。
 - **账号管理**：登录时选择「管理已保存账号（移除旧 Key）」可以只移除某一条账号记录，不影响其他账号或其他插件。
 - **两种接入**：Windows 上可以从本机 SCNet 客户端/DSH 配置自动读取 Key 和控制台会话；也可以手动填写 Key。
@@ -143,7 +143,7 @@ Magpie 会在北京时间每天按**每条账号记录**调用插件的 `auth.ch
 - 账号管理列表只显示账号备注或掩码后的 `accountId`，不会显示完整 API Key、Cookie、Token 或真实账号 ID。
 - 额度、签到状态和错误提示会先脱敏；上游报错里如果带出 `sk-` Key、JWT、Cookie 或长账号 ID，会替换成 `••••`。
 - `C:\Users\<你>\.config\magpie\plugin-auth.json` 是本机明文凭据文件，**不要提交、截图或发给别人**；它由 Magpie 自己管理，不应放进任何 Git 仓库。
-- 网页登录使用独立 profile `C:\Users\<你>\.config\magpie\scnet-browser-profile`，里面是登录 Cookie；不用时可以直接删除，不影响已保存的账号。
+- 网页登录使用每个账号备注独立的 profile，位于 `C:\Users\<你>\.config\magpie\scnet-browser-profiles\<备注哈希>`，里面是登录 Cookie；不用时可以直接删除对应目录，不影响已保存的账号。
 - 模型请求只发往 `https://api.scnet.cn/api/llm/v1/chat/completions`，并拒绝其他域名、路径和重定向。
 - 控制台请求只发往 `https://www.scnet.cn/acx/...` 的固定接口。
 - 插件不会创建或撤销 Key、不会购买套餐、不会读取浏览器密码或其他网站数据。

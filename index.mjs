@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 
 import { ScnetBridge, findClientExe, readRuntime } from './lib/bridge.js'
-import { BrowserLoginSession } from './lib/browser-login.mjs'
+import { BrowserLoginSession, profileDirForLabel } from './lib/browser-login.mjs'
 import { ScnetConsole } from './lib/console.js'
 import { loadConfig, loadState, normalizeConfig, todayKey } from './lib/config.js'
 
@@ -579,7 +579,7 @@ async function browserAuthorize(inputs = {}) {
   const label = String(inputs.label ?? '').trim().slice(0, 60)
   if (label === '') return { type: 'failed', error: '请先填写账号备注' }
   const session = new BrowserLoginSession({
-    profileDir: join(homedir(), '.config', 'magpie', 'scnet-browser-profile'),
+    profileDir: profileDirForLabel(join(homedir(), '.config', 'magpie', 'scnet-browser-profiles'), label),
     config: hostConfig(),
     timeoutMs: 5 * 60_000,
   })
